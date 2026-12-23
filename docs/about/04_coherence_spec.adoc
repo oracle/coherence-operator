@@ -71,6 +71,9 @@ m| status | &#160; m| <<CoherenceResourceStatus,CoherenceResourceStatus>> | fals
 * <<CoherenceUtilsSpec,CoherenceUtilsSpec>>
 * <<CoherenceWKASpec,CoherenceWKASpec>>
 * <<ConfigMapVolumeSpec,ConfigMapVolumeSpec>>
+* <<DrainProgress,DrainProgress>>
+* <<DrainSpec,DrainSpec>>
+* <<DrainStatus,DrainStatus>>
 * <<GlobalSpec,GlobalSpec>>
 * <<HTTPAction,HTTPAction>>
 * <<HTTPActionHeader,HTTPActionHeader>>
@@ -382,6 +385,8 @@ CoherenceResourceStatus defines the observed state of Coherence resource.
 [cols="1,10,1,1"options="header"]
 |===
 | Field | Description | Type | Required
+m| observedReplicas | ObservedReplicas counts all Pods reported by the StatefulSet across revisions. m| int32 | false
+m| drain | Drain is present while the Operator owns a planned removal. m| &#42;<<DrainStatus,DrainStatus>> | false
 m| phase | The phase of a Coherence resource is a simple, high-level summary of where the Coherence resource is in its lifecycle. The conditions array, the reason and message fields, and the individual container status arrays contain more detail about the pod's status. There are eight possible phase values: +
  +
 Initialized:    The deployment has been accepted by the Kubernetes system. Created:        The deployments secondary resources, (e.g. the StatefulSet, Services etc.) have been created. Ready:          The StatefulSet for the deployment has the correct number of replicas and ready replicas. Waiting:        The deployment's start quorum conditions have not yet been met. Scaling:        The number of replicas in the deployment is being scaled up or down. RollingUpgrade: The StatefulSet is performing a rolling upgrade. Stopped:        The replica count has been set to zero. Completed:      The Coherence resource is running a Job and the Job has completed. Failed:         An error occurred reconciling the deployment and its secondary resources. m| ConditionType | false
@@ -549,6 +554,64 @@ m| subPathExpr | Expanded path within the volume from which the container's volu
 m| items | If unspecified, each key-value pair in the Data field of the referenced ConfigMap will be projected into the volume as a file whose name is the key and content is the value. If specified, the listed keys will be projected into the specified paths, and unlisted keys will not be present. If a key is specified which is not present in the ConfigMap, the volume setup will error unless it is marked optional. Paths must be relative and may not contain the '..' path or start with '..'. m| []https://{k8s-doc-link}/#keytopath-v1-core[corev1.KeyToPath] | false
 m| defaultMode | Optional: mode bits to use on created files by default. Must be a value between 0 and 0777. Defaults to 0644. Directories within the path are not affected by this setting. This might be in conflict with other options that affect the file mode, like fsGroup, and the result can be other mode bits set. m| &#42;int32 | false
 m| optional | Specify whether the ConfigMap or its keys must be defined m| &#42;bool | false
+|===
+
+<<Table of Contents,Back to TOC>>
+
+=== DrainProgress
+
+DrainProgress reports pending storage work for an affected service.
+
+[cols="1,10,1,1"options="header"]
+|===
+| Field | Description | Type | Required
+m| service | &#160; m| string | true
+m| remainingOwnership | &#160; m| int32 | true
+m| transferParticipants | &#160; m| int32 | true
+|===
+
+<<Table of Contents,Back to TOC>>
+
+=== DrainSpec
+
+DrainSpec requires Coherence 27.01 or later and authenticated HTTPS management.
+
+[cols="1,10,1,1"options="header"]
+|===
+| Field | Description | Type | Required
+m| timeout | Timeout bounds one evacuation attempt. A timeout keeps the member alive. m| string | false
+m| clientCertificateSecret | ClientCertificateSecret names a kubernetes.io/tls Secret with tls.crt and tls.key when the management server requires mutual TLS. m| string | false
+m| basicAuth | BasicAuth references the management credentials in this namespace. m| <<HTTPBasicAuth,HTTPBasicAuth>> | true
+m| tls | TLS supplies the trusted management CA and verified DNS name. m| <<HTTPClientTLS,HTTPClientTLS>> | true
+|===
+
+<<Table of Contents,Back to TOC>>
+
+=== DrainStatus
+
+DrainStatus records a single removal, including enough information to recover a lost response or withdraw the operation after a configuration change.
+
+[cols="1,10,1,1"options="header"]
+|===
+| Field | Description | Type | Required
+m| phase | &#160; m| string | true
+m| cluster | &#160; m| string | true
+m| generation | &#160; m| int64 | true
+m| statefulSetUid | &#160; m| types.UID | true
+m| from | &#160; m| int32 | true
+m| pod | &#160; m| string | true
+m| podUid | &#160; m| types.UID | true
+m| containerId | &#160; m| string | true
+m| restartCount | &#160; m| int32 | true
+m| targetUid | &#160; m| string | false
+m| requestId | &#160; m| string | true
+m| operationId | &#160; m| string | false
+m| attempt | &#160; m| int32 | false
+m| state | &#160; m| string | false
+m| services | &#160; m| []<<DrainProgress,DrainProgress>> | false
+m| timeoutMillis | &#160; m| int64 | true
+m| port | &#160; m| int32 | true
+m| connection | Connection contains references only. Secret values are never stored here. m| <<DrainSpec,DrainSpec>> | true
 |===
 
 <<Table of Contents,Back to TOC>>
@@ -1078,6 +1141,7 @@ ScalingSpec is the configuration to control safe scaling.
 [cols="1,10,1,1"options="header"]
 |===
 | Field | Description | Type | Required
+m| drain | Drain requires evacuation before removing a member. Omit to use the existing HA policy. m| &#42;<<DrainSpec,DrainSpec>> | false
 m| policy | ScalingPolicy describes how the replicas of the deployment will be scaled. The default if not specified is based upon the value of the StorageEnabled field. If StorageEnabled field is not specified or is true the default scaling will be safe, if StorageEnabled is set to false the default scaling will be parallel. m| &#42;ScalingPolicy | false
 m| probe | The probe to use to determine whether a deployment is Phase HA. If not set the default handler will be used. In most use-cases the default handler would suffice but in advanced use-cases where the application code has a different concept of Phase HA to just checking Coherence services then a different handler may be specified. m| &#42;<<Probe,Probe>> | false
 |===

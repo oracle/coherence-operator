@@ -1,0 +1,53 @@
+# Copyright (c) 2026, Oracle and/or its affiliates.
+# Licensed under the Universal Permissive License v 1.0 as shown at
+# https://oss.oracle.com/licenses/upl.
+apiVersion: coherence.oracle.com/v1
+kind: Coherence
+metadata:
+  name: safe-storage
+  namespace: ${NAMESPACE}
+spec:
+  cluster: safe-storage-${NAMESPACE}
+  replicas: 3
+  image: ${COHERENCE_IMAGE}
+  coherence:
+    storageEnabled: true
+    management:
+      enabled: true
+      port: 30000
+      ssl:
+        enabled: true
+        secrets: management-stores
+        keyStore: server.jks
+        keyStoreType: JKS
+        keyStorePasswordFile: storepass.txt
+        keyPasswordFile: keypass.txt
+        trustStore: truststore.jks
+        trustStoreType: JKS
+        trustStorePasswordFile: trustpass.txt
+  jvm:
+    args:
+      - -Dcoherence.management=all
+      - -Dcoherence.management.http.auth=basic
+      - -Djava.security.auth.login.config=/management/login/jaas.conf
+  volumes:
+    - name: login
+      configMap:
+        name: management-login
+    - name: credentials
+      secret:
+        secretName: management-auth
+  volumeMounts:
+    - {name: login, mountPath: /management/login, readOnly: true}
+    - {name: credentials, mountPath: /management/auth, readOnly: true}
+  scaling:
+    policy: ParallelUpSafeDown
+    drain:
+      timeout: 5m
+      clientCertificateSecret: management-client
+      basicAuth:
+        username: {name: management-auth, key: username}
+        password: {name: management-auth, key: password}
+      tls:
+        caSecret: {name: management-ca, key: ca.pem}
+        serverName: management.example

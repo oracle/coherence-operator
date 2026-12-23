@@ -146,6 +146,15 @@ func (in *ReconcileStatefulSet) ReconcileAllResourceOfKind(ctx context.Context, 
 		}
 	}
 
+	if c, ok := deployment.(*coh.Coherence); ok && c != nil && stsExists {
+		if handled, result, err := ReconcileDrain(ctx, in.GetManager(), c); handled {
+			return result, err
+		}
+		// A secondary event may carry a stale scale or an old stored spec.
+		if c.Drain() != nil && c.GetReplicas() < in.getReplicas(stsCurrent) {
+			return reconcile.Result{RequeueAfter: time.Second}, nil
+		}
+	}
 	switch {
 	case deployment == nil || deployment.GetReplicas() == 0:
 		// The Coherence resource does not exist, or it exists and is scaling down to zero replicas
@@ -164,7 +173,7 @@ func (in *ReconcileStatefulSet) ReconcileAllResourceOfKind(ctx context.Context, 
 					logger.Info("Error updating deployment status", "error", err.Error())
 				}
 				stsSpec, _ := deployment.GetStatefulSetSpec()
-				if stsSpec.IsSuspendServicesOnShutdown() {
+				if (stsSpec.Scaling == nil || stsSpec.Scaling.Drain == nil) && stsSpec.IsSuspendServicesOnShutdown() {
 					in.GetEventRecorder().Eventf(deployment, nil, corev1.EventTypeNormal, reconciler.EventReasonScaling, "SuspendServices",
 						"suspending Coherence services in statefuleset %s", request.Name)
 					// we are scaling down to zero and suspend services flag is true, so suspend services
@@ -336,6 +345,9 @@ func (in *ReconcileStatefulSet) updateStatefulSet(ctx context.Context, deploymen
 	desiredReplicas := in.getReplicas(desired)
 	currentReplicas := in.getReplicas(current)
 
+	if c, ok := deployment.(*coh.Coherence); ok && c.Drain() != nil && desiredReplicas < currentReplicas {
+		return reconcile.Result{RequeueAfter: time.Second}, nil
+	}
 	if currentReplicas != desiredReplicas {
 		// If scaling and the existing StatefulSet was created by an earlier Operator version then we
 		// patch the StatefulSet rather than scale. This will stop an instant upgrade of the Pods.

@@ -78,6 +78,13 @@ Configure authenticated, TLS-protected Coherence Health mutators for safe shutdo
 --
 
 [CARD]
+.Safe Scale-In
+[link=examples/097_safe_scale_in/README.adoc]
+--
+Evacuate storage before removing a Pod and safely withdraw a blocked reduction.
+--
+
+[CARD]
 .Federation
 [link=examples/100_federation/README.adoc]
 --

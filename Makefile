@@ -15,7 +15,7 @@
 # ======================================================================================================================
 
 # The version of the Operator being build - this should be a valid SemVer format
-VERSION ?= 3.6.3
+VERSION ?= 3.7.0
 MVN_VERSION ?= $(VERSION)
 
 # The version number to be replaced by this release
@@ -895,6 +895,7 @@ docs/about/04_coherence_spec.adoc: $(API_GO_FILES) utils/docgen/main.go
 		api/v1/coherence_types.go \
 		api/v1/coherenceresource_types.go \
 		api/v1/coherencejobresource_types.go \
+		api/v1/drain.go \
 		api/v1/health_mutator.go \
 		> docs/about/04_coherence_spec.adoc
 
@@ -1587,12 +1588,12 @@ e2e-helm-test: $(BUILD_PROPS) $(BUILD_HELM)/coherence-operator-$(VERSION).tgz un
 e2e-prometheus-test: export MF = $(MAKEFLAGS)
 e2e-prometheus-test: reset-namespace install-prometheus create-ssl-secrets ensure-pull-secret deploy-and-wait  ## Run the Operator metrics/Prometheus end-to-end functional tests
 	sleep 10
-	$(MAKE) run-prometheus-test $${MF} \
-	; rc=$$? \
-	; $(MAKE) uninstall-prometheus $${MF} \
-	; $(MAKE) undeploy $${MF} \
-	; $(MAKE) delete-namespace $${MF} \
-	; exit $$rc
+	rc=0; \
+	$(MAKE) run-prometheus-test $${MF} || rc=$$?; \
+	$(MAKE) uninstall-prometheus $${MF} || rc=$$?; \
+	$(MAKE) undeploy $${MF} || rc=$$?; \
+	$(MAKE) delete-namespace $${MF} || rc=$$?; \
+	exit $$rc
 
 .PHONY: run-prometheus-test
 run-prometheus-test: export OPERATOR_NAMESPACE := $(OPERATOR_NAMESPACE)
@@ -2700,9 +2701,11 @@ KUSTOMIZE_VERSION ?= v5.7.1
 KUSTOMIZE = $(TOOLS_BIN)/kustomize
 kustomize: $(TOOLS_BIN)/kustomize ## Download kustomize locally if necessary.
 
+# The installer uses GITHUB_TOKEN for its release API lookup. CI exports GH_TOKEN.
+$(TOOLS_BIN)/kustomize: export GITHUB_TOKEN ?= $(GH_TOKEN)
 $(TOOLS_BIN)/kustomize:
 	mkdir -p $(TOOLS_BIN) || true
-	test -s $(TOOLS_BIN)/kustomize || { curl -Ss $(KUSTOMIZE_INSTALL_SCRIPT) --header $(GH_AUTH) | bash -s -- $(subst v,,$(KUSTOMIZE_VERSION)) $(TOOLS_BIN); }
+	test -s $(TOOLS_BIN)/kustomize || { curl -fsSL --retry 3 $(KUSTOMIZE_INSTALL_SCRIPT) | bash -s -- $(subst v,,$(KUSTOMIZE_VERSION)) $(TOOLS_BIN); }
 
 # ----------------------------------------------------------------------------------------------------------------------
 # find or download kubectl
@@ -3004,9 +3007,13 @@ install-prometheus: get-prometheus ## Install Prometheus and Grafana
 # ----------------------------------------------------------------------------------------------------------------------
 .PHONY: uninstall-prometheus
 uninstall-prometheus: get-prometheus ## Uninstall Prometheus and Grafana
-	$(KUBECTL_CMD) delete --ignore-not-found=true -f $(PROMETHEUS_HOME)/manifests || true
-	$(KUBECTL_CMD) delete --ignore-not-found=true -f $(PROMETHEUS_HOME)/manifests/setup || true
-	$(KUBECTL_CMD) delete --ignore-not-found=true -f $(SCRIPTS_DIR)/prometheus/prometheus-rbac.yaml
+	# Keep the controller and its RBAC alive until it clears both workload finalizers.
+	$(KUBECTL_CMD) delete --ignore-not-found=true --timeout=3m \
+		-f $(PROMETHEUS_HOME)/manifests/prometheus-prometheus.yaml \
+		-f $(PROMETHEUS_HOME)/manifests/alertmanager-alertmanager.yaml
+	$(KUBECTL_CMD) delete --ignore-not-found=true --timeout=3m -f $(PROMETHEUS_HOME)/manifests
+	$(KUBECTL_CMD) delete --ignore-not-found=true --timeout=3m -f $(PROMETHEUS_HOME)/manifests/setup
+	$(KUBECTL_CMD) delete --ignore-not-found=true --timeout=3m -f $(SCRIPTS_DIR)/prometheus/prometheus-rbac.yaml
 
 # ----------------------------------------------------------------------------------------------------------------------
 # Install Prometheus Adapter used for k8s metrics and Horizontal Pod Autoscaler

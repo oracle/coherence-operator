@@ -122,7 +122,7 @@ func (f *FakeManager) GetEventRecorderFor(name string) record.EventRecorder {
 }
 
 func (f *FakeManager) GetAPIReader() client.Reader {
-	panic("implement me")
+	return f.GetClient()
 }
 
 func (f *FakeManager) GetWebhookServer() webhook.Server {

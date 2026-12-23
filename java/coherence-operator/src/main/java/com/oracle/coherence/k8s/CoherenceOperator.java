@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2021, Oracle and/or its affiliates.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates.
  * Licensed under the Universal Permissive License v 1.0 as shown at
  * http://oss.oracle.com/licenses/upl.
  */
@@ -11,6 +11,8 @@ import java.net.URL;
 import java.util.Properties;
 
 import com.tangosol.net.CacheFactory;
+import com.tangosol.net.Cluster;
+import com.tangosol.net.Member;
 
 /**
  * An MBean for use by the Operator.
@@ -43,7 +45,15 @@ public class CoherenceOperator
 
     @Override
     public int getNodeId() {
-        return CacheFactory.getCluster().getLocalMember().getId();
+        // Coherence 27.01 narrowed the return type to LocalMember. Resolve the
+        // runtime descriptor so the same launcher also works with older clusters.
+        try {
+            Member member = (Member) Cluster.class.getMethod("getLocalMember").invoke(CacheFactory.getCluster());
+            return member.getId();
+        }
+        catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot obtain the local Coherence member", e);
+        }
     }
 
     /**
