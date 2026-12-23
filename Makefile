@@ -15,7 +15,7 @@
 # ======================================================================================================================
 
 # The version of the Operator being build - this should be a valid SemVer format
-VERSION ?= 3.6.3
+VERSION ?= 3.7.0
 MVN_VERSION ?= $(VERSION)
 
 # The version number to be replaced by this release
@@ -895,6 +895,7 @@ docs/about/04_coherence_spec.adoc: $(API_GO_FILES) utils/docgen/main.go
 		api/v1/coherence_types.go \
 		api/v1/coherenceresource_types.go \
 		api/v1/coherencejobresource_types.go \
+		api/v1/drain.go \
 		api/v1/health_mutator.go \
 		> docs/about/04_coherence_spec.adoc
 

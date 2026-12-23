@@ -134,13 +134,21 @@ func safePodPhase(phase string) string {
 	}
 }
 
-func (in *CoherenceProbe) secretValue(ctx context.Context, namespace string, ref corev1.SecretKeySelector) ([]byte, error) {
+func (in *CoherenceProbe) workloadSecret(ctx context.Context, namespace, name string) (*corev1.Secret, error) {
 	if in.Client == nil {
 		return nil, &RequestError{Kind: "Secret client unavailable"}
 	}
 	secret := &corev1.Secret{}
-	if err := in.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: ref.Name}, secret); err != nil {
+	if err := in.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, secret); err != nil {
 		return nil, &RequestError{Kind: "Secret unavailable", Cause: err}
+	}
+	return secret, nil
+}
+
+func (in *CoherenceProbe) secretValue(ctx context.Context, namespace string, ref corev1.SecretKeySelector) ([]byte, error) {
+	secret, err := in.workloadSecret(ctx, namespace, ref.Name)
+	if err != nil {
+		return nil, err
 	}
 	value, ok := secret.Data[ref.Key]
 	if !ok || len(value) == 0 {
@@ -189,35 +197,11 @@ func (in *CoherenceProbe) ProbeUsingHTTPAction(ctx context.Context, pod corev1.P
 			req.Header.Add(h.Name, h.Value)
 		}
 	}
-	config := &tls.Config{MinVersion: tls.VersionTLS12}
-	if a.TLS != nil {
-		pem, err := in.secretValue(ctx, pod.Namespace, a.TLS.CASecret)
-		if err != nil {
-			return false, err
-		}
-		config.RootCAs = x509.NewCertPool()
-		if !config.RootCAs.AppendCertsFromPEM(pem) {
-			return false, &RequestError{Kind: "invalid CA bundle"}
-		}
-		config.ServerName = a.TLS.ServerName
+	httpClient, err := in.authenticatedClient(ctx, pod.Namespace, req, a.TLS, a.BasicAuth, "")
+	if err != nil {
+		return false, err
 	}
-	if a.BasicAuth != nil {
-		username, err := in.secretValue(ctx, pod.Namespace, a.BasicAuth.Username)
-		if err != nil {
-			return false, err
-		}
-		password, err := in.secretValue(ctx, pod.Namespace, a.BasicAuth.Password)
-		if err != nil {
-			return false, err
-		}
-		if strings.ContainsAny(string(username), ":\r\n") {
-			return false, &RequestError{Kind: "invalid Basic username"}
-		}
-		req.SetBasicAuth(string(username), string(password))
-	}
-	transport := &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}
-	defer transport.CloseIdleConnections()
-	httpClient := &http.Client{Transport: transport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	defer httpClient.CloseIdleConnections()
 	res, err := httpClient.Do(req)
 	if err != nil {
 		return false, &RequestError{Kind: "transport or TLS", Cause: err}
@@ -252,3 +236,48 @@ func (e *SuspensionError) Error() string {
 	return "required service suspension failed: suspension failure"
 }
 func (e *SuspensionError) Unwrap() error { return e.Cause }
+
+// authenticatedClient resolves credentials only in the workload namespace.
+func (in *CoherenceProbe) authenticatedClient(ctx context.Context, namespace string, req *http.Request, trust *coh.HTTPClientTLS, auth *coh.HTTPBasicAuth, clientCertificateSecret string) (*http.Client, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
+	if trust != nil {
+		pem, err := in.secretValue(ctx, namespace, trust.CASecret)
+		if err != nil {
+			return nil, err
+		}
+		config.RootCAs = x509.NewCertPool()
+		if !config.RootCAs.AppendCertsFromPEM(pem) {
+			return nil, &RequestError{Kind: "invalid CA bundle"}
+		}
+		config.ServerName = trust.ServerName
+	}
+	if auth != nil {
+		username, err := in.secretValue(ctx, namespace, auth.Username)
+		if err != nil {
+			return nil, err
+		}
+		password, err := in.secretValue(ctx, namespace, auth.Password)
+		if err != nil {
+			return nil, err
+		}
+		if strings.ContainsAny(string(username), ":\r\n") {
+			return nil, &RequestError{Kind: "invalid Basic username"}
+		}
+		req.SetBasicAuth(string(username), string(password))
+	}
+	if clientCertificateSecret != "" {
+		// Read the pair from a single Secret version during rotation.
+		secret, err := in.workloadSecret(ctx, namespace, clientCertificateSecret)
+		if err != nil {
+			return nil, err
+		}
+		pair, err := tls.X509KeyPair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
+		if err != nil {
+			return nil, &RequestError{Kind: "invalid management client certificate or key"}
+		}
+		config.Certificates = []tls.Certificate{pair}
+	}
+	transport := &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}
+
+	return &http.Client{Transport: transport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}, nil
+}

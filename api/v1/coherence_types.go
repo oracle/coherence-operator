@@ -2320,7 +2320,12 @@ func (in *ServiceSpec) createServiceSpec() corev1.ServiceSpec {
 // ScalingSpec is the configuration to control safe scaling.
 // +k8s:openapi-gen=true
 // +kubebuilder:validation:XValidation:rule="!has(self.probe) || !has(self.probe.http) || !has(self.probe.http.method) || self.probe.http.method == 'GET'",message="HA requires a read-only GET action"
+// +kubebuilder:validation:XValidation:rule="!has(self.drain) || !has(self.policy) || self.policy in ['Safe', 'ParallelUpSafeDown']",message="drain requires safe scale-down"
 type ScalingSpec struct {
+	// Drain requires evacuation before removing a member. Omit to use the existing HA policy.
+	// +optional
+	Drain *DrainSpec `json:"drain,omitempty"`
+
 	// ScalingPolicy describes how the replicas of the deployment will be scaled.
 	// The default if not specified is based upon the value of the StorageEnabled field.
 	// If StorageEnabled field is not specified or is true the default scaling will be safe, if StorageEnabled is

@@ -34,7 +34,9 @@ jobs:
           go install sigs.k8s.io/controller-runtime/tools/setup-envtest@32e5e9e948a572779280969aaaf7db92f76d8252
           echo "KUBEBUILDER_ASSETS=$(setup-envtest use -p path 1.30.x!)" >> "$GITHUB_ENV"
       - name: Admission tests
-        run: HEALTH_MUTATOR_RUNNER_SUITE=true go test -v ./test/health-mutator
+        run: |
+          HEALTH_MUTATOR_RUNNER_SUITE=true go test -v ./test/health-mutator
+          go test -count=1 ./controllers/statefulset -run '^TestDrainAdmissionAndScale$'
   java-support:
     runs-on: ubuntu-latest
     strategy:

@@ -82,6 +82,7 @@ var _ reconcile.Reconciler = &CoherenceReconciler{}
 // +kubebuilder:rbac:groups=coherence.oracle.com,resources=coherence;coherencejob;coherence/finalizers;coherencejob/finalizers;coherence/status;coherencejob/status,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=pods;pods/exec;services;endpoints;events;configmaps;secrets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;create;delete
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;update;patch;delete
@@ -122,6 +123,11 @@ func (in *CoherenceReconciler) Reconcile(ctx context.Context, request ctrl.Reque
 		// returning an error will requeue the event so we will try again
 		wrappedErr := errorhandling.NewGetResourceError(request.Name, request.Namespace, err)
 		return reconcile.Result{}, wrappedErr
+	}
+
+	// Resolve an outstanding removal before service cleanup or finalization.
+	if handled, result, err := statefulset.ReconcileDrain(ctx, in.GetManager(), deployment); handled {
+		return result, err
 	}
 
 	// Check whether this is a deletion

@@ -1,0 +1,121 @@
+///////////////////////////////////////////////////////////////////////////////
+// Copyright (c) 2026, Oracle and/or its affiliates.
+// Licensed under the Universal Permissive License v 1.0 as shown at
+// https://oss.oracle.com/licenses/upl.
+///////////////////////////////////////////////////////////////////////////////
+
+= Safe Scale-In
+
+This exercise reduces a three-member storage deployment to two, then requests a
+reduction that cannot retain one backup. Use a disposable namespace and a Coherence
+27.01 or later image that starts a partitioned storage service with one backup.
+Include the Coherence JSON module for Management over REST. Install Operator 3.7.0
+and its matching CRD and RBAC. Use the standard Operator Java launcher.
+The example enables `coherence.management=all` so each storage Pod manages its own
+MBeans. Leave the default Coherence member name and Pod network address in place.
+Choose nodes and failure domains that allow two members to retain the admitted
+safety level. Keep other scale controllers disabled for the exercise.
+
+== Configure Management Access
+
+Start in the Operator repository root. Set the context, namespace and image
+to values for your test environment. Use a unique namespace with a short name.
+
+[source,bash]
+----
+export CONTEXT=your-test-context
+export NAMESPACE=drain-demo
+export COHERENCE_IMAGE=your-registry/storage:27.01
+export MATERIAL=/secure/management
+export SAMPLE=examples/097_safe_scale_in
+kubectl --context "$CONTEXT" create namespace "$NAMESPACE"
+----
+
+Obtain the following files from your credential and certificate providers.
+Keep them outside source control.
+
+* `server.jks` contains the server private key and certificate with the DNS name
+  `management.example`. Put the issuing CA bundle in `ca.pem`.
+* `client.pem` and `client.key` hold the Operator's client certificate chain
+  and matching private key. Configure `truststore.jks` to trust its issuer.
+* `storepass.txt`, `keypass.txt` and `trustpass.txt` contain the corresponding passwords.
+* `username` and `password` contain the management login values without trailing newlines.
+  The example JAAS file uses the Operator's packaged SecretLoginModule.
+  If the application already uses JAAS, merge the CoherenceREST entry into its configuration.
+
+Create the namespace-local Secrets and login configuration.
+
+[source,bash]
+----
+k() { kubectl --context "$CONTEXT" --namespace "$NAMESPACE" "$@"; }
+k create secret generic management-stores \
+  --from-file="$MATERIAL/server.jks" --from-file="$MATERIAL/storepass.txt" \
+  --from-file="$MATERIAL/keypass.txt" --from-file="$MATERIAL/truststore.jks" \
+  --from-file="$MATERIAL/trustpass.txt"
+k create secret generic management-ca --from-file="$MATERIAL/ca.pem"
+k create secret tls management-client --cert="$MATERIAL/client.pem" --key="$MATERIAL/client.key"
+k create secret generic management-auth --from-file="$MATERIAL/username" --from-file="$MATERIAL/password"
+k create configmap management-login --from-file="$SAMPLE/jaas.conf"
+envsubst '${NAMESPACE} ${COHERENCE_IMAGE}' < "$SAMPLE/storage.yaml" | k apply -f -
+k wait --for=condition=Ready coherence/safe-storage --timeout=10m
+----
+
+== Run the Automated Check
+
+When all three storage Pods are ready, you can run the following check in place
+of the manual steps below. It requires Bash, kubectl, curl, jq, base64 and
+permission to forward a local port to a Pod. Use the test namespace and
+credential directory from the setup steps.
+
+[source,bash]
+----
+bash test/safe-scale-in/verify.sh "$CONTEXT" "$NAMESPACE" "$MATERIAL"
+----
+
+The check matches the target Pod to the member reported by Management over REST.
+It verifies the drain identity, waits for Kubernetes to remove the Pod and checks
+that both surviving containers are unchanged. It then requests a reduction to
+one member, waits for the topology blocker and restores the desired count to two.
+After a failure, inspect the cluster before retrying. The check leaves the
+deployment in place.
+
+== Observe a Safe Reduction
+
+Use a second terminal to watch the Pods or use `k describe coh safe-storage`
+between steps. The highest ordinal is the first removal target.
+
+[source,bash]
+----
+k scale coherence/safe-storage --replicas=2
+k get coh safe-storage -w -o 'custom-columns=DESIRED:.spec.replicas,OBSERVED:.status.observedReplicas,POD:.status.drain.pod,PHASE:.status.drain.phase,STATE:.status.drain.state'
+----
+
+Wait for two observed replicas and an empty drain phase, then stop the watch.
+During evacuation the target can be unready. The StatefulSet should remain at
+three replicas until the member has transferred its storage ownership.
+
+== Withdraw a Blocked Reduction
+
+[source,bash]
+----
+k scale coherence/safe-storage --replicas=1
+k describe coh safe-storage
+k get statefulset safe-storage -o jsonpath='{.spec.replicas}{"\n"}'
+----
+
+With one backup and no other eligible storage, the StatefulSet stays at two.
+Wait for the `ScaleInBlocked` condition and check for `INSUFFICIENT_TOPOLOGY`.
+Restore the requested count and wait
+for cancellation to finish.
+
+[source,bash]
+----
+k scale coherence/safe-storage --replicas=2
+k wait --for=condition=Ready coherence/safe-storage --timeout=10m
+k get pods
+----
+
+Both storage Pods should be ready. See
+<<docs/scaling/010_overview.adoc,Scale Coherence Deployments>> for retries, shutdown
+and the limits of protection. When finished, remove the disposable namespace
+using your test environment's normal cleanup procedure.

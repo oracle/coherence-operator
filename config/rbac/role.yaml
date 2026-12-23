@@ -64,6 +64,14 @@ rules:
   - update
   - watch
 - apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+  - delete
+  - get
+- apiGroups:
   - events.k8s.io
   resources:
   - events

@@ -24,8 +24,7 @@ to the underlying `StatefulSet`. There are two methods to scale a `Coherence` de
 * Update the `replicas` field in the `Coherence` CRD spec.
 * Use the `kubectl scale` command 
 
-When either of these methods is used the Operator will detect that a change to the size of the deployment is required
-and ensure that the change will be applied safely. The logical steps the Operator will perform are:
+For the default storage policy without drain, the Operator follows these steps:
 
 1. Detect desired replicas is different to current replicas
 2. Check the cluster is StatusHA - i.e. no cache services are endangered. If any service is not StatusHA requeue the
@@ -45,6 +44,125 @@ configuration, transition checks, and fail-closed recovery procedure.
 NOTE: The Operator will only apply safe scaling functionality to deployments that are storage enabled.
 If a deployment is storage disabled then it can be scaled up or down by the required number of members
 in one step as there is no fear of data loss in a storage disabled member.
+
+[[safe-scale-in]]
+== Drain Storage Members Before Scale-In
+
+Starting with Operator 3.7.0, you can require Coherence to move primary and backup ownership
+off each storage member before Kubernetes removes its Pod. Use Coherence 27.01 or later on
+all members and install the matching Operator CRD and RBAC rules. Other deployments can
+continue using their existing runtimes and scaling policies without enabling drain.
+
+Enable `spec.scaling.drain` on a running, healthy deployment before reducing its size.
+Choose `Safe` or `ParallelUpSafeDown`. The existing policy controls scale-up.
+The Operator refuses parallel scale-down with drain enabled. Set the same cluster name
+and namespace for all roles in a shared cluster and enable drain on each storage role.
+
+[source,yaml]
+----
+spec:
+  scaling:
+    policy: ParallelUpSafeDown
+    drain:
+      timeout: 5m
+      basicAuth:
+        username: {name: management-auth, key: username}
+        password: {name: management-auth, key: password}
+      tls:
+        caSecret: {name: management-ca, key: ca.pem}
+        serverName: management.example
+      clientCertificateSecret: management-client
+----
+
+Configure writable Management over REST on each Pod with HTTPS, Basic authentication
+and a trusted certificate. You can keep the default dynamic management mode or set
+`-Dcoherence.management=all` as in the example. In both modes, each Pod must serve
+Management over REST. The credentials must permit member discovery, drain, status, resume and
+cancellation. Keep the default member name (the Pod name) and use the Pod IP for
+Coherence unicast. A forwarded management request can identify a different JVM as
+the management member. The Operator requires a unique name and address match and
+rechecks the member identity before removing the Pod.
+
+The Operator reads the referenced Secrets in the workload namespace. Supply
+`clientCertificateSecret` for mutual TLS. It contains `tls.crt` and `tls.key`.
+The packaged management provider uses a truststore and requires the client certificate.
+For an application-managed server using one-way TLS, omit the client certificate.
+Allow traffic from the Operator to the management port on Pod IPs, including unready Pods.
+Keep the management endpoint private and restrict access to the credentials.
+
+See the <<examples/097_safe_scale_in/README.adoc,Safe Scale-In example>> for the server
+configuration, a working manifest and a recovery exercise.
+
+=== Monitor a Reduction
+
+Change the replica count on the `Coherence` resource. You can use `kubectl scale` or an HPA.
+Direct StatefulSet edits and Pod deletions bypass this protection.
+The Operator identifies the highest ordinal, verifies the Pod, container and local member,
+and persists its request before starting the drain. It keeps the replica count unchanged
+until the current operation reports `DRAINED` and `readyToStop` for that incarnation.
+The member can become unready during evacuation. Keep liveness independent of readiness.
+
+The Operator commits one decrement, waits for that Pod to disappear and checks recovery
+before the next step. A Kubernetes Lease serializes participating roles throughout removal.
+A leader change retains the operation. Do not manually remove the Lease or edit drain status.
+
+[source,bash]
+----
+kubectl get coh safe-storage -o jsonpath='{.spec.replicas}{" desired, "}{.status.observedReplicas}{" observed\n"}{.status.drain}{"\n"}'
+kubectl describe coh safe-storage
+----
+
+`status.replicas` retains the desired value for existing clients. The scale subresource
+reports `status.observedReplicas`, including Pods across StatefulSet revisions.
+`status.drain` includes the target, phase, operation ID, attempt and per-service work.
+The `ScaleInBlocked` condition and events report the reason for a delay.
+
+[cols="1,3",options="header"]
+|===
+|Phase |What happens next
+|`Preparing` |The Operator checks health, obtains the cluster Lease and verifies protocol 1.
+|`Draining` |The member evacuates storage. The Operator can poll the unready Pod directly.
+|`Committing` |The Operator rechecks safety and resolves any uncertain StatefulSet write.
+|`Cancelling` |The Operator waits for acknowledgement that the member can accept ownership again.
+|`AwaitingRemoval` |Kubernetes has accepted the decrement. A new scale-up waits for removal.
+|`Recovering` and `Releasing` |The Operator checks recovery, releases the Lease and clears the step.
+|===
+
+=== Resolve a Blocked Drain
+
+* For a management, certificate or authentication error, restore the endpoint and
+  correct the referenced Secrets. Keep the original references available until the
+  step ends. An unsupported runtime or protocol blocks removal.
+* For a member identity error, compare the Pod name and IP with `memberName` and
+  `unicastAddress` in the management members list. Check that each Pod starts
+  its own management server. Fix mismatches before requesting another reduction.
+* For insufficient storage or failure domains, add eligible capacity or reverse the
+  reduction. Coherence enforces the backup and placement requirements of each service.
+* The default attempt timeout is five minutes. Choose a duration between `1ms` and
+  `168h`. Expiry keeps the Pod alive and retains its placement exclusion.
+  After correcting the problem, resume the identified attempt as described below,
+  or restore the original desired count to withdraw the pending reduction.
+* To withdraw, set the desired count to at least `status.drain.from` and ensure the
+  HPA will preserve that choice. If the decrement already committed, the Operator
+  completes that removal before scaling back up. Never cancel the operation independently
+  through JMX or REST while the Operator is handling the step.
+
+To retry a resumable timeout or failure, request a single new attempt with the
+current operation ID and attempt number. The Operator consumes the annotation before posting the command. If the Operator
+restarts in that window and the attempt is still unchanged, repeat the command. The new attempt uses the original timeout.
+
+[source,bash]
+----
+step=$(kubectl get coh safe-storage -o jsonpath='{.status.drain.operationId}/{.status.drain.attempt}')
+kubectl annotate coh safe-storage "coherence.oracle.com/resume-drain=$step" --overwrite
+----
+
+Scaling a role to zero drains its final member if other roles can retain the data.
+For a full shutdown, first withdraw any pending removal, wait for `status.drain` to
+clear and remove the drain setting while the deployment is stable. Then use the
+existing shutdown procedure with the appropriate service suspension configuration.
+CR deletion, upgrades, eviction, node failure and forced termination are outside the
+planned scale-in guarantee. A `preStop` hook cannot veto Pod deletion.
 
 [#problem]
 == Kubectl Scale & Autoscaling
@@ -228,7 +346,7 @@ have a safe StatusHA value before a `Pod` is removed (i.e. none of the Coherence
 This policy is slower to start, scale up and scale down.
 |===
 
-Both the `ParallelUpSafeDown` and `Safe` policies will ensure no data loss when scaling a deployment.
+Both policies check StatusHA between scale-down steps. Enable `spec.scaling.drain` to require evacuation before each removal.
 
 The policy can be set as shown below:
 [source,yaml]

@@ -14,6 +14,11 @@
 
 When installing the Coherence Operator into Kubernetes clusters with RBAC enabled, the Operator will require certain roles to work properly. Both the Operator Helm chart, and the Operator k8s manifest files will install all the required roles, role bindings and create a service account.
 
+For <<docs/scaling/010_overview.adoc#safe-scale-in,safe scale-in>>, grant the Operator
+`get`, `create` and `delete` on `leases` in the `coordination.k8s.io` API group in each
+managed namespace. The standard installation includes these permissions. If you maintain
+your own roles, also allow the Operator to read the management Secrets in those namespaces.
+
 == Cluster Roles
 
 By default, both install methods will create ClusterRole resources and ClusterRoleBinding resources to bind those roles to the Operator ServiceAccount. Some Kubernetes administrators are wary of letting arbitrary installations have ClusterRole permissions and try to discourage it. The Coherence Operator can run without ClusterRole permissions, but it is important to understand what this means from an operational point of view.
@@ -37,7 +42,7 @@ The two methods of installing the Operator discussed in the <<docs/installation/
 Before installing the Operator, with either method described below, the CRDs MUST be manually installed from the Operator manifest files.
 
 The manifest files are published with the GitHub release at this link:
-https://github.com/oracle/coherence-operator/releases/download/v3.6.3/coherence-operator-manifests.tar.gz[3.3.5 Manifests]
+https://github.com/oracle/coherence-operator/releases/download/v3.7.0/coherence-operator-manifests.tar.gz[3.7.0 Manifests]
 
 You MUST ensure that the CRD manifests match the version of the Operator being installed.
 

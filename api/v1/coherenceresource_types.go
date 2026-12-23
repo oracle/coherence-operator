@@ -50,6 +50,7 @@ const (
 	ConditionTypeCreated        ConditionType = "Created"
 	ConditionTypeReady          ConditionType = "Ready"
 	ConditionTypeScaling        ConditionType = "Scaling"
+	ConditionTypeScaleInBlocked ConditionType = "ScaleInBlocked"
 	ConditionTypeRollingUpgrade ConditionType = "RollingUpgrade"
 	ConditionTypeFailed         ConditionType = "Failed"
 	ConditionTypeStopped        ConditionType = "Stopped"
@@ -71,7 +72,7 @@ var _ CoherenceResource = &Coherence{}
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:subresource:scale:specpath=.spec.replicas,statuspath=.status.replicas,selectorpath=.status.selector
+// +kubebuilder:subresource:scale:specpath=.spec.replicas,statuspath=.status.observedReplicas,selectorpath=.status.selector
 // +kubebuilder:resource:path=coherence,scope=Namespaced,shortName=coh,categories=coherence
 // +kubebuilder:printcolumn:name="Cluster",type="string",JSONPath=".status.coherenceCluster",description="The name of the Coherence cluster that this deployment belongs to"
 // +kubebuilder:printcolumn:name="Role",type="string",JSONPath=".status.role",description="The role of this deployment in a Coherence cluster"
@@ -467,6 +468,7 @@ func (in *Coherence) UpdateStatusVersion(v string) {
 // typically one or more Pods that perform the same functionality, for example storage members.
 // +k8s:openapi-gen=true
 // +kubebuilder:validation:XValidation:rule="!has(self.healthMutatorConnection) || !self.healthMutatorConnection.secure || !has(self.suspendProbe)",message="managed secure mode excludes custom suspend probes"
+// +kubebuilder:validation:XValidation:rule="!has(self.scaling) || !has(self.scaling.drain) || has(self.scaling.policy) || !has(self.coherence) || !has(self.coherence.storageEnabled) || self.coherence.storageEnabled",message="storage-disabled roles require an explicit safe scaling policy for drain"
 type CoherenceStatefulSetResourceSpec struct {
 	// HealthMutatorConnection configures the selected health server and suspension client.
 	// +optional
@@ -797,6 +799,12 @@ type CoherenceList struct {
 
 // CoherenceResourceStatus defines the observed state of Coherence resource.
 type CoherenceResourceStatus struct {
+	// ObservedReplicas counts all Pods reported by the StatefulSet across revisions.
+	ObservedReplicas int32 `json:"observedReplicas,omitempty"`
+	// Drain is present while the Operator owns a planned removal.
+	// +optional
+	Drain *DrainStatus `json:"drain,omitempty"`
+
 	// The phase of a Coherence resource is a simple, high-level summary of where the
 	// Coherence resource is in its lifecycle.
 	// The conditions array, the reason and message fields, and the individual container status
@@ -888,6 +896,18 @@ func (in *CoherenceResourceStatus) Update(deployment *Coherence, sts *appsv1.Sta
 	// ensure that there is an Initialized condition
 	updated := in.ensureInitialized(deployment)
 
+	var observed int32
+	if sts != nil {
+		observed = sts.Replicas
+	}
+	if in.ObservedReplicas != observed {
+		in.ObservedReplicas = observed
+		updated = true
+	}
+	// A reversal can end a blocked scale-in before a step is admitted.
+	if in.Drain == nil && (deployment.Drain() == nil || deployment.GetReplicas() >= observed) {
+		updated = in.Conditions.RemoveCondition(ConditionTypeScaleInBlocked) || updated
+	}
 	if sts != nil {
 		// update CurrentReplicas from StatefulSet if required
 		if in.CurrentReplicas != sts.CurrentReplicas {
@@ -901,7 +921,9 @@ func (in *CoherenceResourceStatus) Update(deployment *Coherence, sts *appsv1.Sta
 			updated = true
 		}
 
-		if sts.CurrentRevision == sts.UpdateRevision {
+		if in.Drain != nil {
+			updated = in.setPhase(ConditionTypeScaling) || updated
+		} else if sts.CurrentRevision == sts.UpdateRevision {
 			// both revisions are the same so the StatefulSet is not updating
 			// If the current phase is not Ready check to see whether it should be ready.
 			if in.Phase != ConditionTypeReady && in.Replicas == in.ReadyReplicas && in.Replicas == in.CurrentReplicas {
@@ -926,7 +948,7 @@ func (in *CoherenceResourceStatus) Update(deployment *Coherence, sts *appsv1.Sta
 		}
 	}
 
-	if deployment.GetSpec().GetReplicas() == 0 {
+	if deployment.GetSpec().GetReplicas() == 0 && in.Drain == nil && (deployment.Drain() == nil || observed == 0) {
 		// scaled to zero
 		if in.Phase != ConditionTypeStopped {
 			updated = in.setPhase(ConditionTypeStopped)
