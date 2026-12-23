@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026, Oracle and/or its affiliates.
  * Licensed under the Universal Permissive License v 1.0 as shown at
- * https://oss.oracle.com/licenses/upl.
+ * http://oss.oracle.com/licenses/upl.
  */
 package probe
 
@@ -96,7 +96,7 @@ func (m *MemberDrain) request(ctx context.Context, path string, body any, out an
 	if err != nil {
 		return fmt.Errorf("management %s", transportDiagnostic(err))
 	}
-	defer resp.Body.Close()
+	defer closeBody(resp)
 	if resp.StatusCode != want {
 		return fmt.Errorf("management %s returned HTTP %d", method, resp.StatusCode)
 	}
@@ -168,7 +168,7 @@ func (m *MemberDrain) Discover(ctx context.Context, cluster string) (DrainInfo, 
 		return info, err
 	}
 	if current.NodeID != target.NodeID || current.UID != target.UID || !m.matches(current) {
-		return info, fmt.Errorf("Coherence member changed during drain discovery")
+		return info, fmt.Errorf("target member changed during drain discovery")
 	}
 	m.base += path + "/drain"
 	return info, nil

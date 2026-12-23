@@ -921,15 +921,16 @@ func (in *CoherenceResourceStatus) Update(deployment *Coherence, sts *appsv1.Sta
 			updated = true
 		}
 
-		if in.Drain != nil {
+		switch {
+		case in.Drain != nil:
 			updated = in.setPhase(ConditionTypeScaling) || updated
-		} else if sts.CurrentRevision == sts.UpdateRevision {
+		case sts.CurrentRevision == sts.UpdateRevision:
 			// both revisions are the same so the StatefulSet is not updating
 			// If the current phase is not Ready check to see whether it should be ready.
 			if in.Phase != ConditionTypeReady && in.Replicas == in.ReadyReplicas && in.Replicas == in.CurrentReplicas {
 				updated = in.setPhase(ConditionTypeReady)
 			}
-		} else {
+		default:
 			// the revisions are different so the StatefulSet is updating, ensure the phase is set correctly
 			if in.Phase != ConditionTypeRollingUpgrade {
 				updated = in.setPhase(ConditionTypeRollingUpgrade)
