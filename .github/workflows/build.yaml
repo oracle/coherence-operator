@@ -189,12 +189,29 @@ jobs:
     - name: E2E Local Tests
       if: matrix.suite == 'local'
       run: hack/ci/make-prebuilt.sh e2e-local-test
-    - name: E2E Remote Tests
+    - name: Deploy Operator for Remote Tests
+      id: remote-deploy
       if: matrix.suite == 'remote'
       run: |
         hack/ci/make-prebuilt.sh undeploy
         hack/ci/make-prebuilt.sh uninstall-crds
-        hack/ci/make-prebuilt.sh e2e-test
+        hack/ci/make-prebuilt.sh prepare-e2e-test
+    - name: E2E Remote Tests
+      if: matrix.suite == 'remote'
+      run: hack/ci/make-prebuilt.sh run-e2e-test
+    - name: Safe Scale-In
+      if: matrix.suite == 'remote'
+      run: |
+        if ! command -v envsubst > /dev/null; then
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes gettext-base
+        fi
+        bash test/safe-scale-in/run.sh "kind-$KIND_CLUSTER"
+    - name: Clean Up Remote Tests
+      if: always() && steps.remote-deploy.outcome == 'success'
+      run: |
+        hack/ci/make-prebuilt.sh undeploy
+        hack/ci/make-prebuilt.sh delete-namespace
     - name: Helm Chart Tests
       if: matrix.suite == 'helm-fips'
       run: |

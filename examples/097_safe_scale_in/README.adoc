@@ -16,6 +16,23 @@ MBeans. Leave the default Coherence member name and Pod network address in place
 Choose nodes and failure domains that allow two members to retain the admitted
 safety level. Keep other scale controllers disabled for the exercise.
 
+== Run the CI Exercise Locally
+
+For a disposable test cluster with the Operator already installed, run the following
+command from the repository root. The Operator must watch newly created namespaces.
+You need Bash, kubectl, OpenSSL, keytool, envsubst, curl, jq and base64.
+
+[source,bash]
+----
+bash test/safe-scale-in/run.sh your-test-context
+----
+
+The script uses a pinned Coherence CE 27.01 snapshot. To test another compatible
+image, set `COHERENCE_IMAGE` before running it. The script creates a unique namespace
+and temporary test certificates and passwords. It runs the checks described below
+and removes the namespace and local credentials on exit, including on failure.
+Use the manual setup below to inspect the deployment after the check.
+
 == Configure Management Access
 
 Start in the Operator repository root. Set the context, namespace and image
