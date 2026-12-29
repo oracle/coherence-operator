@@ -28,6 +28,13 @@ and some prerequisites always run. Tests, deployment setup and certificate
 generation still run. Use outputs from the same checkout.
 Local/remote E2E install JDK 25 after cleanup to provide `keytool`.
 
+The remote job runs the [safe scale-in example](../../examples/097_safe_scale_in/README.adoc)
+before removing the deployed Operator. Only this test uses the Coherence 27.01
+image pinned by digest in `test/safe-scale-in/run.sh`. KinD pulls it directly
+from the public registry. The other suites keep their existing images.
+When 27.01 is released, replace the snapshot digest with the GA index digest
+and rerun the exercise before releasing the Operator.
+
 CI builds both AMD64 and ARM64 Operator binaries/images to retain cross-architecture
 build coverage. Go caches include compilation outputs and isolate OS, runner
 architecture and `.go-version`. Matrix build products remain isolated.
