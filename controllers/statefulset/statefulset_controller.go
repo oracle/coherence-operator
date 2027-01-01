@@ -65,7 +65,7 @@ func NewStatefulSetReconciler(mgr manager.Manager, cs clients.ClientSet) reconci
 		if err == nil {
 			retry = d
 		} else {
-			log.Info(fmt.Sprintf("Warning: The value of %s env-var is not a valid duration using default retry time", statusHaRetryEnv), "EnvVar", d.String(), "Default", retry.String())
+			log.Info(fmt.Sprintf("Warning: The value of %s env-var is not a valid duration using default retry time", statusHaRetryEnv), "EnvVar", s, "Default", retry.String())
 		}
 	}
 
