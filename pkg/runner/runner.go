@@ -884,7 +884,7 @@ func httpGetWithBackoff(url string, details *run_details.RunDetails) string {
 
 	val := details.Getenv(v1.EnvVarOperatorTimeout)
 	if val != "" {
-		t, err := strconv.Atoi(val)
+		t, err := parseOperatorTimeout(val)
 		if err == nil {
 			timeout = t
 		} else {
@@ -1158,4 +1158,18 @@ func setupFlags(cmd *cobra.Command, v *viper.Viper) {
 	}
 
 	v.AutomaticEnv()
+}
+
+// parseOperatorTimeout parses the operator timeout in seconds, rejecting zero
+// and negative values so the caller falls back to the default instead of
+// configuring an HTTP client with no timeout.
+func parseOperatorTimeout(val string) (int, error) {
+	t, err := strconv.Atoi(val)
+	if err != nil {
+		return 0, err
+	}
+	if t <= 0 {
+		return 0, fmt.Errorf("timeout must be greater than zero")
+	}
+	return t, nil
 }

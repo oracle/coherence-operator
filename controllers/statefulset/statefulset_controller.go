@@ -61,11 +61,11 @@ func NewStatefulSetReconciler(mgr manager.Manager, cs clients.ClientSet) reconci
 	retry := time.Minute
 	s := os.Getenv(statusHaRetryEnv)
 	if s != "" {
-		d, err := time.ParseDuration(s)
+		d, err := parseStatusHaRetry(s)
 		if err == nil {
 			retry = d
 		} else {
-			log.Info(fmt.Sprintf("Warning: The value of %s env-var is not a valid duration using default retry time", statusHaRetryEnv), "EnvVar", d.String(), "Default", retry.String())
+			log.Info(fmt.Sprintf("Warning: The value of %s env-var is not a valid duration using default retry time", statusHaRetryEnv), "EnvVar", s, "Default", retry.String())
 		}
 	}
 
@@ -778,4 +778,17 @@ func (in *ReconcileStatefulSet) updateDeploymentStatus(ctx context.Context, requ
 		}
 	}
 	return deployment, err
+}
+
+// parseStatusHaRetry parses the STATUS_HA_RETRY value, rejecting zero and
+// negative durations so the caller falls back to the default.
+func parseStatusHaRetry(s string) (time.Duration, error) {
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, err
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("duration must be greater than zero")
+	}
+	return d, nil
 }
